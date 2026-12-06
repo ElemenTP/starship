@@ -314,6 +314,16 @@ impl SessionState {
                     git_dir.join("packed-refs"),
                     mtime_of(&git_dir.join("packed-refs")),
                 ),
+                // Reftable repositories keep refs in files under .git/reftable/.
+                (
+                    git_dir.join("reftable"),
+                    mtime_of(&git_dir.join("reftable")),
+                ),
+                (
+                    git_dir.join("reftable/tables.list"),
+                    mtime_of(&git_dir.join("reftable/tables.list")),
+                ),
+                (git_dir.join("config"), mtime_of(&git_dir.join("config"))),
             ]
         };
 
@@ -459,6 +469,16 @@ impl SessionState {
                     git_dir.join("packed-refs"),
                     mtime_of(&git_dir.join("packed-refs")),
                 ),
+                // Reftable repositories keep refs in files under .git/reftable/.
+                (
+                    git_dir.join("reftable"),
+                    mtime_of(&git_dir.join("reftable")),
+                ),
+                (
+                    git_dir.join("reftable/tables.list"),
+                    mtime_of(&git_dir.join("reftable/tables.list")),
+                ),
+                (git_dir.join("config"), mtime_of(&git_dir.join("config"))),
             ]
         };
         let entry = CacheEntry::new((added, deleted), repo_root, Instant::now())
@@ -613,6 +633,8 @@ fn git_reference_invalidation_files(
         "FETCH_HEAD",
         "refs",
         "logs/refs",
+        "reftable",
+        "reftable/tables.list",
     ]
     .iter()
     .map(|name| {
