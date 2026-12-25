@@ -28,6 +28,7 @@
 
 use crate::config::StarshipConfig;
 use crate::configs::StarshipRootConfig;
+use crate::configs::git_metrics::GitMetricsMode;
 use crate::context::{DirContents, GitRepo, JJRepo, Properties, Target};
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -97,6 +98,20 @@ impl<T> CacheEntry<T> {
     }
 }
 
+/// Configuration that changes the result of a `git_metrics` computation.
+///
+/// `git_metrics` supports `unstaged`/`all` modes and ignores submodules on
+/// request; a cache hit computed for different settings would report the
+/// wrong line counts. Keep those values alongside the cached metrics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct GitMetricsCacheKey {
+    mode: GitMetricsMode,
+    ignore_submodules: bool,
+    use_git_executable: bool,
+}
+
+type GitMetricsCache = Option<(GitMetricsCacheKey, CacheEntry<(usize, usize)>)>;
+
 // ---------------------------------------------------------------------------
 // SessionState
 // ---------------------------------------------------------------------------
@@ -131,7 +146,7 @@ pub struct SessionState {
 
     /// Cached git metrics result (blob diff line counts).
     /// Keyed by repo root with the same invalidation as repo_status_cache.
-    git_metrics_cache: parking_lot::Mutex<Option<CacheEntry<(usize, usize)>>>,
+    git_metrics_cache: parking_lot::Mutex<GitMetricsCache>,
 
     /// Cached directory contents (error stored as string to be cloneable).
     dir_contents_cache: parking_lot::Mutex<Option<CacheEntry<Result<DirContents, String>>>>,
@@ -430,7 +445,13 @@ impl SessionState {
 
     /// Look up cached git metrics (added, deleted) for a repo root.
     /// Uses the same invalidation-file pattern as repo_status_cache.
-    pub fn get_git_metrics(&self, repo_root: &Path) -> Option<(usize, usize)> {
+    pub fn get_git_metrics(
+        &self,
+        repo_root: &Path,
+        mode: GitMetricsMode,
+        ignore_submodules: bool,
+        use_git_executable: bool,
+    ) -> Option<(usize, usize)> {
         if Self::no_cache() {
             self.stats
                 .git_metrics_misses
@@ -439,8 +460,13 @@ impl SessionState {
         }
 
         let cache = self.git_metrics_cache.lock();
-        if let Some(ref entry) = *cache {
-            if entry.path == repo_root && entry.is_valid(Self::ttl()) {
+        if let Some((key, entry)) = cache.as_ref() {
+            if key.mode == mode
+                && key.ignore_submodules == ignore_submodules
+                && key.use_git_executable == use_git_executable
+                && entry.path == repo_root
+                && entry.is_valid(Self::ttl())
+            {
                 self.stats
                     .git_metrics_hits
                     .fetch_add(1, atomic::Ordering::Relaxed);
@@ -454,10 +480,14 @@ impl SessionState {
         None
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn put_git_metrics(
         &self,
         repo_root: PathBuf,
         git_dir: PathBuf,
+        mode: GitMetricsMode,
+        ignore_submodules: bool,
+        use_git_executable: bool,
         added: usize,
         deleted: usize,
     ) {
@@ -483,8 +513,13 @@ impl SessionState {
         };
         let entry = CacheEntry::new((added, deleted), repo_root, Instant::now())
             .with_invalidation(inval_files);
+        let key = GitMetricsCacheKey {
+            mode,
+            ignore_submodules,
+            use_git_executable,
+        };
         let mut cache = self.git_metrics_cache.lock();
-        *cache = Some(entry);
+        *cache = Some((key, entry));
     }
 
     // -- Directory contents cache -------------------------------------------
@@ -730,6 +765,53 @@ pub use crate::modules::git_status::RepoStatus;
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn git_metrics_cache_distinguishes_mode_and_submodules() {
+        let state = SessionState::new();
+        let root = PathBuf::from("/tmp/starship-git-metrics-cache-test");
+        let git_dir = root.join(".git");
+
+        state.put_git_metrics(
+            root.clone(),
+            git_dir.clone(),
+            GitMetricsMode::All,
+            false,
+            false,
+            10,
+            20,
+        );
+        assert_eq!(
+            state.get_git_metrics(&root, GitMetricsMode::All, false, false),
+            Some((10, 20))
+        );
+        assert_eq!(
+            state.get_git_metrics(&root, GitMetricsMode::Unstaged, false, false),
+            None
+        );
+        assert_eq!(
+            state.get_git_metrics(&root, GitMetricsMode::All, true, false),
+            None
+        );
+        assert_eq!(
+            state.get_git_metrics(&root, GitMetricsMode::All, false, true),
+            None
+        );
+
+        state.put_git_metrics(
+            root.clone(),
+            git_dir,
+            GitMetricsMode::Unstaged,
+            true,
+            true,
+            1,
+            2,
+        );
+        assert_eq!(
+            state.get_git_metrics(&root, GitMetricsMode::Unstaged, true, true),
+            Some((1, 2))
+        );
+    }
 
     #[test]
     fn jj_repo_cache_roundtrip() {

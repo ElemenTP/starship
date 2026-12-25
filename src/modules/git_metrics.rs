@@ -47,7 +47,12 @@ pub fn module<'a>(context: &'a Context) -> Option<Module<'a>> {
         // Use the repo's workdir as cache key (from the persistent GitRepo
         // struct, so we don't borrow gix_repo).
         let cache_key = repo.workdir.as_deref().unwrap_or(&context.current_dir);
-        if let Some((cached_added, cached_deleted)) = session.get_git_metrics(cache_key) {
+        if let Some((cached_added, cached_deleted)) = session.get_git_metrics(
+            cache_key,
+            config.mode,
+            config.ignore_submodules,
+            status_config.use_git_executable,
+        ) {
             // Cache hit — skip the expensive blob-diff computation entirely.
             cache_available = true;
             stats = Some(GitDiff {
@@ -306,7 +311,15 @@ pub fn module<'a>(context: &'a Context) -> Option<Module<'a>> {
         let cache_key = repo.workdir.as_deref().unwrap_or(&context.current_dir);
         let added: usize = stats.added.parse().unwrap_or(0);
         let deleted: usize = stats.deleted.parse().unwrap_or(0);
-        session.put_git_metrics(cache_key.to_path_buf(), repo.path.clone(), added, deleted);
+        session.put_git_metrics(
+            cache_key.to_path_buf(),
+            repo.path.clone(),
+            config.mode,
+            config.ignore_submodules,
+            status_config.use_git_executable,
+            added,
+            deleted,
+        );
     }
 
     let parsed = StringFormatter::new(config.format).and_then(|formatter| {

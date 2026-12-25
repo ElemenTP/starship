@@ -602,7 +602,7 @@ impl<'a> Context<'a> {
     }
 
     /// Resolve a binary name to a `Command`, using the session binary-path cache
-    /// to skip repeated `which::which` PATH scans for the same binary.
+    /// to skip repeated PATH scans for the same binary.
     #[cfg(feature = "in-process")]
     fn create_command_cached<T: AsRef<OsStr>>(
         &self,
@@ -632,7 +632,7 @@ impl<'a> Context<'a> {
             }
 
             // Resolve fresh via which.
-            let resolved = which::which(binary_name);
+            let resolved = crate::utils::which(binary_name);
             let full_path = resolved.ok();
             session.put_binary_path(key, full_path.clone());
 
